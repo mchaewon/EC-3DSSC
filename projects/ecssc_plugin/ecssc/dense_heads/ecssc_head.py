@@ -3,13 +3,18 @@
 # NVIDIA Source Code License-NC. See LICENSE.
 # ---------------------------------------------
 """
-ECSSCHead: separate 3D cross-attention for RGB, E_ego and E_obj features + 3-way gated fusion.
+ECSSCHead: separate 3D cross-attention for RGB, E_ego and E_obj features + RGB-event fusion.
 
 Extends VoxFormerHead (stage 2). For the query proposals, three deformable cross-attentions
 are run independently on the RGB FPN features, the ego-event features (F_ego) and the
 object-motion event features (F_obj). Their seed features are fused per query:
 
-    gate = softmax(MLP([seed_rgb, seed_ego, seed_obj]))   # (N_q, 3)
+  fusion='fixed' (default, final model):
+    seed = w_rgb * seed_rgb + w_geo * seed_ego + w_obj * seed_obj
+    with fixed weights w = fusion_weights / sum(fusion_weights), shared by all queries and
+    not trained. The final model uses (w_rgb, w_geo, w_obj) = (0.4, 0.4, 0.2).
+  fusion='gated' (comparison):
+    gate = softmax(MLP([seed_rgb, seed_ego, seed_obj]))   # (N_q, 3), learned per query
     seed = gate[0] * seed_rgb + gate[1] * seed_ego + gate[2] * seed_obj
 
 The fused seeds are then densified with the VoxFormer self-attention and decoded.
@@ -60,10 +65,55 @@ class ThreeWayGatedFusion(nn.Module):
         return fused
 
 
+class FixedWeightFusion(nn.Module):
+    """
+    Fixed-weight fusion of the RGB / E_ego / E_obj seed features.
+
+    w = weights / sum(weights), stored as a (non-trainable) buffer `w`, so the weights used by a
+    checkpoint are saved in it. Same weights for every query, in training and inference.
+    """
+    def __init__(self, weights=(0.4, 0.4, 0.2)):
+        super().__init__()
+        w = torch.tensor(weights, dtype=torch.float32)
+        if w.numel() != 3 or bool((w < 0).any()) or float(w.sum()) <= 0:
+            raise ValueError(f'fusion_weights must be 3 non-negative values with a positive sum, got {weights}')
+        self.register_buffer('w', w / w.sum(), persistent=True)
+
+    def forward(self,
+                seed_rgb: torch.Tensor,
+                seed_ego: torch.Tensor,
+                seed_obj: torch.Tensor) -> torch.Tensor:
+        """All inputs (N_q, C) -> (N_q, C)."""
+        w = self.w.to(seed_rgb.dtype)
+        return w[0] * seed_rgb + w[1] * seed_ego + w[2] * seed_obj
+
+
+def zero_init_transformer_embeds(head):
+    """Set level_embeds / cams_embeds of the cross / self transformers to 0.
+
+    PerceptionTransformer creates them with torch.Tensor(...) and they are not initialized
+    otherwise. The fixed-weight models of the thesis were trained with this zero
+    initialization (no random numbers are drawn)."""
+    for t in (getattr(head, 'cross_transformer', None), getattr(head, 'self_transformer', None)):
+        for n in ('level_embeds', 'cams_embeds'):
+            if t is not None and hasattr(t, n):
+                getattr(t, n).data.zero_()
+
+
+FUSIONS = ('fixed', 'gated')
+
+
 @HEADS.register_module()
 class ECSSCHead(VoxFormerHead):
     """
-    Separate 3D cross-attention for F_ego / F_obj + 3-way gated fusion.
+    Separate 3D cross-attention for F_ego / F_obj + RGB-event fusion.
+
+    Args:
+      use_event_3d:     run the two event cross-attentions and fuse (False: RGB only).
+      fusion:           'fixed' (default) | 'gated'.
+      fusion_weights:   (w_rgb, w_geo, w_obj) for fusion='fixed', normalized to sum 1.
+      zero_init_embeds: zero-initialize the transformer level / camera embeddings
+                        (None: True for 'fixed', False for 'gated', as in the thesis runs).
 
     Extra forward arguments:
       ego_feats: (B, C, H', W')  E_ego feature (SUM)
@@ -71,12 +121,28 @@ class ECSSCHead(VoxFormerHead):
       (instead of a single fused ev_feats)
     """
 
-    def __init__(self, *args, use_event_3d: bool = True, **kwargs):
+    def __init__(self, *args, use_event_3d: bool = True, fusion: str = 'fixed',
+                 fusion_weights=(0.4, 0.4, 0.2), zero_init_embeds=None, **kwargs):
         super().__init__(*args, **kwargs)
+        if fusion not in FUSIONS:
+            raise ValueError(f'fusion must be one of {FUSIONS}, got {fusion!r}')
         self.use_event_3d = use_event_3d
+        self.fusion = fusion
         if use_event_3d:
+            # The gate MLP is always built first, so both variants draw the same random numbers
+            # for initialization (the fixed-weight models of the thesis were trained this way);
+            # for fusion='fixed' it is then replaced and not used.
             self.three_way_fusion = ThreeWayGatedFusion(self.embed_dims)
-            print("[ECSSCHead] 3-way gated fusion (RGB/Ego/Obj) enabled")
+            if fusion == 'fixed':
+                self.three_way_fusion = FixedWeightFusion(fusion_weights)
+                w = [round(float(x), 4) for x in self.three_way_fusion.w]
+                print(f"[ECSSCHead] fixed-weight fusion (RGB/Geo/Obj) w={w}")
+            else:
+                print("[ECSSCHead] 3-way gated fusion (RGB/Ego/Obj) enabled")
+        if zero_init_embeds is None:
+            zero_init_embeds = (fusion == 'fixed')
+        if zero_init_embeds:
+            zero_init_transformer_embeds(self)
 
     def _feat_to_mlvl(self, feat_2d, num_cam, target_shape):
         """

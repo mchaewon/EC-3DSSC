@@ -1,6 +1,6 @@
 # EC-3DSSC: Event-Camera assisted Camera-based 3D Semantic Scene Completion
 
-This repository contains the code of **ECSSC**, a camera-based semantic scene completion model that adds an event-camera branch to [VoxFormer-T](https://github.com/NVlabs/VoxFormer). It also contains the evaluation tools used in the paper: test-time motion-blur robustness, event ablations, and qualitative visualization.
+This repository contains the code of **ECSSC**, a camera-based semantic scene completion model that adds an event-camera branch to [VoxFormer-T](https://github.com/NVlabs/VoxFormer). It also contains the evaluation and analysis tools used in the paper: boundary-region metrics, test-time motion-blur robustness, event ablations, fusion-strategy comparison, the event-activity analysis, and qualitative visualization.
 
 ## Method overview
 
@@ -8,8 +8,9 @@ ECSSC keeps the VoxFormer-T pipeline: stage-1 depth-based query proposals, then 
 
 - **E_ego (`EgoEventEncoderGN`).** Encodes the sum of the event voxel bins, which is a spatial event-density / ego-motion cue. During training, an auxiliary depth head is supervised with the stereo pseudo-depth target.
 - **E_obj (`MotionEventEncoderGN`).** Encodes the temporal differences between bins plus their magnitude, which is an object-motion cue. During training, an auxiliary moving-object head is supervised with LiDAR-projected moving masks.
-- **ECSSCHead.** Runs three separate 3D deformable cross-attentions on the RGB, F_ego and F_obj features for each query proposal. A query-wise 3-way gate fuses them:
-  `seed = g_rgb * seed_rgb + g_ego * seed_ego + g_obj * seed_obj`.
+- **ECSSCHead.** Runs three separate 3D deformable cross-attentions on the RGB, F_ego and F_obj features for each query proposal. Their seed features are fused with fixed weights shared by all queries:
+  `seed = w_rgb * seed_rgb + w_geo * seed_ego + w_obj * seed_obj`, with `(w_rgb, w_geo, w_obj) = (0.4, 0.4, 0.2)`.
+  The weights are set in the config (`fusion_weights`) and are not trained. A query-wise adaptive gate (`fusion='gated'`) is available for comparison.
 - The auxiliary heads are used only for training. Inference outputs the SSC volume.
 
 ## Repository structure
@@ -19,6 +20,7 @@ EC-3DSSC/
 ├── projects/
 │   ├── configs/
 │   │   ├── ecssc/              # ECSSC (full model) and ablation configs
+│   │   │   └── fusion/         # adaptive gated fusion and other fixed fusion weights
 │   │   └── voxformer/          # VoxFormer-T baseline (stage 2) and query-proposal network (stage 1, qpn.py)
 │   └── ecssc_plugin/           # mmdet3d plugin
 │       ├── datasets/           # SemanticKITTI stage-1 / stage-2 datasets, SemanticKittiDatasetECSSC
@@ -30,6 +32,9 @@ EC-3DSSC/
 ├── tools/
 │   ├── train.py, test.py, dist_train.sh, dist_test.sh
 │   ├── data/                   # moving-mask generation (precompute_moving_masks.py, _v2.py)
+│   ├── eval/                   # boundary-region metrics / surface F-score, prediction distribution
+│   ├── analysis/
+│   │   └── event_characteristics/  # event-activity analysis of SemanticKITTI-E (Section III of the thesis)
 │   └── vis/                    # qualitative rendering, blur figures, event visualization
 ├── preprocess/                 # VoxFormer stage-1 preprocessing + event voxelization
 ├── deform_attn_3d/             # CUDA op for 3D deformable self-attention (build before use)
@@ -100,7 +105,26 @@ python tools/train.py projects/configs/ecssc/ecssc_ablation_no_depth.py   # no a
 python tools/train.py projects/configs/ecssc/ecssc_ablation_no_mask.py    # no auxiliary moving-object loss (lambda_obj = 0)
 ```
 
-In the `ego_only` / `obj_only` ablations, the disabled branch's encoder output is replaced by zeros before its projection, and that branch's auxiliary loss is set to 0.
+All ablations are built on the full model with fixed fusion weights (0.4, 0.4, 0.2). In the `ego_only` / `obj_only` ablations, the disabled branch's encoder output is replaced by zeros before its projection, and that branch's auxiliary loss is set to 0.
+
+Fusion strategy and fusion weights (`projects/configs/ecssc/fusion/`):
+
+```bash
+python tools/train.py projects/configs/ecssc/fusion/ecssc_gated.py          # adaptive gated fusion (query-wise softmax gate)
+python tools/train.py projects/configs/ecssc/fusion/ecssc_fixed_w06_02_02.py # fixed (w_rgb, w_geo, w_obj) = (0.6, 0.2, 0.2)
+python tools/train.py projects/configs/ecssc/fusion/ecssc_fixed_w02_04_04.py # (0.2, 0.4, 0.4)
+python tools/train.py projects/configs/ecssc/fusion/ecssc_fixed_w04_02_04.py # (0.4, 0.2, 0.4)
+```
+
+| config | fusion | (w_rgb, w_geo, w_obj) |
+|---|---|---|
+| `ecssc/ecssc.py` (final model) | fixed | (0.4, 0.4, 0.2) |
+| `fusion/ecssc_gated.py` | adaptive gate | learned per query |
+| `fusion/ecssc_fixed_w06_02_02.py` | fixed | (0.6, 0.2, 0.2) |
+| `fusion/ecssc_fixed_w02_04_04.py` | fixed | (0.2, 0.4, 0.4) |
+| `fusion/ecssc_fixed_w04_02_04.py` | fixed | (0.4, 0.2, 0.4) |
+
+The fixed weights are normalized to sum to 1 and saved in the checkpoint (buffer `pts_bbox_head.three_way_fusion.w`).
 
 ## Evaluation
 
@@ -114,6 +138,30 @@ python tools/test.py projects/configs/ecssc/ecssc.py <ckpt> --eval ssc --save-pr
 ```
 
 Pretrained checkpoints are not included in this repository.
+
+### Boundary-region metrics and surface F-score
+
+The boundary and inner regions are determined from the ground truth only, so they are the same for all evaluated models. A valid GT voxel is a boundary voxel if at least one of its valid 6-neighbours has a different label (class-to-empty and class-to-class transitions both count; voxels labelled 255 are excluded everywhere). For each region the per-class IoU is averaged over the 19 semantic classes, and also over the dynamic (car, bicycle, motorcycle, truck, other-vehicle, person, bicyclist, motorcyclist) and static (the other 11) class groups. The surface F-score `F@τ` compares the predicted and GT surface voxels of each class with an L1 voxel tolerance τ (`F@1`: same voxel or a face-adjacent one) and is averaged over classes. All counts are summed over the split before a ratio is taken.
+
+```bash
+# 1) save the predictions (clean, or with --blur-severity 1/2/3)
+python tools/test.py projects/configs/ecssc/ecssc.py <ckpt> --eval ssc --save-pred outputs/ecssc/labels
+# 2) boundary mIoU / inner mIoU / F@0 / F@1 (all, dynamic, static) -> boundary_metrics.json, boundary_per_class.csv
+python tools/eval/eval_boundary.py --pred outputs/ecssc/labels --out outputs/ecssc/boundary --compare-miou <mIoU printed by test.py>
+# unit tests of the metric (synthetic grids)
+python tools/eval/test_boundary_metrics.py
+```
+
+`--compare-miou` checks that the mIoU over all valid voxels equals the one from `tools/test.py`. Every GT frame must have a prediction.
+
+### Prediction distribution at ground-truth voxels
+
+Percentage of the GT voxels of a class (default bicyclist and person) that each model assigns to each class:
+
+```bash
+python tools/eval/prediction_distribution.py --pred voxformer_t=outputs/voxformer_t/labels ecssc=outputs/ecssc/labels \
+    --gt-classes bicyclist person --out outputs/prediction_distribution.json
+```
 
 ## Robustness to test-time motion blur
 
@@ -138,6 +186,20 @@ python tools/test.py projects/configs/voxformer/voxformer-T_deform3D.py <ckpt> -
   - `--blur-angle` sets the blur direction in degrees. The default 0 is horizontal.
   - `--event-zero` (ECSSC only) feeds all-zero event voxels. It removes the event content at test time without retraining.
 - **Config overrides.** The same options can be set in a config or with `--cfg-options model.blur_severity=2 model.blur_angle=0 model.event_zero=True`.
+
+## Event-activity analysis (SemanticKITTI-E)
+
+`tools/analysis/event_characteristics/` contains the analysis of event activity in driving scenes (Section III of the thesis). See its [README](tools/analysis/event_characteristics/README.md).
+
+```bash
+# inputs on the cam0 event grid: depth_p0ev/ and moving_masks_v1_p0ev/
+python tools/analysis/event_characteristics/prepare_p0ev.py --dataset_root dataset/semantickitti --workers 8
+# raw events: activity vs. image gradient, static regions vs. depth and camera translation, Table 3.1
+python tools/analysis/event_characteristics/analyze_raw_events.py --mode full --workers 4
+python tools/analysis/event_characteristics/export_figure_3_1_sources.py
+# event-voxel magnitude at moving-object locations and residual from the static-scene reference
+python tools/analysis/event_characteristics/static_residual.py --vis_frames <frame ids>
+```
 
 ## Visualization
 

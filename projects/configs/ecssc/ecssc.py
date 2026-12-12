@@ -1,6 +1,8 @@
 """
 ECSSC (full model): VoxFormer-T stage 2 + event encoders (E_ego / E_obj) with separate 3D
-cross-attention and 3-way gated fusion (ECSSCHead), plus auxiliary depth / moving-object supervision.
+cross-attention and fixed-weight RGB-event fusion (ECSSCHead, (w_rgb, w_geo, w_obj) = (0.4, 0.4, 0.2)),
+plus auxiliary depth / moving-object supervision.
+The adaptive gated fusion and the other fixed weights compared in the thesis are in ./fusion/.
 """
 _base_ = ['../voxformer/voxformer-T_deform3D.py']
 
@@ -30,6 +32,9 @@ model = dict(
         _delete_=True,
         type='ECSSCHead',
         use_event_3d=True,
+        fusion='fixed',                  # 'fixed' | 'gated'
+        fusion_weights=(0.4, 0.4, 0.2),  # (w_rgb, w_geo, w_obj), normalized to sum 1
+        zero_init_embeds=True,           # zero-init transformer level / camera embeddings (as in the thesis runs)
 
         # same transformer settings as the VoxFormer-T stage-2 head
         bev_h=128, bev_w=128, bev_z=16,
