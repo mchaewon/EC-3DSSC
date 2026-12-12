@@ -4,7 +4,7 @@ This repository contains the code of **ECSSC**, a camera-based semantic scene co
 
 ## Method overview
 
-ECSSC keeps the VoxFormer-T pipeline: stage-1 depth-based query proposals, then stage-2 RGB deformable cross-attention and 3D self-attention. It adds an event branch on top.
+ECSSC keeps the VoxFormer pipeline: stage-1 depth-based query proposals, then stage-2 RGB deformable cross-attention and 3D self-attention. It adds an event branch on top.
 
 - **E_ego (`EgoEventEncoderGN`).** Encodes the sum of the event voxel bins, which is a spatial event-density / ego-motion cue. During training, an auxiliary depth head is supervised with the stereo pseudo-depth target.
 - **E_obj (`MotionEventEncoderGN`).** Encodes the temporal differences between bins plus their magnitude, which is an object-motion cue. During training, an auxiliary moving-object head is supervised with LiDAR-projected moving masks.
@@ -21,11 +21,11 @@ EC-3DSSC/
 │   ├── configs/
 │   │   ├── ecssc/              # ECSSC (full model) and ablation configs
 │   │   │   └── fusion/         # adaptive gated fusion and other fixed fusion weights
-│   │   └── voxformer/          # VoxFormer-T baseline (stage 2) and query-proposal network (stage 1, qpn.py)
+│   │   └── voxformer/          # VoxFormer baseline (stage 2) and query-proposal network (stage 1, qpn.py)
 │   └── ecssc_plugin/           # mmdet3d plugin
 │       ├── datasets/           # SemanticKITTI stage-1 / stage-2 datasets, SemanticKittiDatasetECSSC
 │       └── ecssc/
-│           ├── detectors/      # ecssc.py (ECSSC), voxformer.py (VoxFormer-T baseline), lmscnet.py (stage 1)
+│           ├── detectors/      # ecssc.py (ECSSC), voxformer.py (VoxFormer baseline), lmscnet.py (stage 1)
 │           ├── dense_heads/    # ecssc_head.py (ECSSCHead), voxformer_head.py
 │           ├── modules/        # VoxFormer transformer modules, event_encoders.py
 │           └── utils/          # blur.py (test-time motion blur), event_io.py, SSC loss / metric
@@ -131,7 +131,7 @@ The fixed weights are normalized to sum to 1 and saved in the checkpoint (buffer
 ```bash
 # ECSSC
 python tools/test.py projects/configs/ecssc/ecssc.py <ecssc_checkpoint.pth> --eval ssc
-# VoxFormer-T baseline
+# VoxFormer baseline
 python tools/test.py projects/configs/voxformer/voxformer-T_deform3D.py <voxformer-T_checkpoint.pth> --eval ssc
 # save predictions as SemanticKITTI .label files
 python tools/test.py projects/configs/ecssc/ecssc.py <ckpt> --eval ssc --save-pred outputs/ecssc/labels
