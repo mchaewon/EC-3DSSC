@@ -1,6 +1,6 @@
 # EC-3DSSC: Event-Camera assisted Camera-based 3D Semantic Scene Completion
 
-This repository contains the code of **ECSSC**, a camera-based semantic scene completion model that adds an event-camera branch to [VoxFormer-T](https://github.com/NVlabs/VoxFormer). It also contains the evaluation and analysis tools used in the paper: boundary-region metrics, test-time motion-blur robustness, event ablations, fusion-strategy comparison, the event-activity analysis, and qualitative visualization.
+This repository contains the code of **ECSSC**, a camera-based semantic scene completion model that adds an event-camera branch to [VoxFormer](https://github.com/NVlabs/VoxFormer). It also contains the evaluation and analysis tools used in the paper: boundary-region metrics, test-time motion-blur robustness, event ablations, fusion-strategy comparison, the event-activity analysis, and qualitative visualization.
 
 ## Method overview
 
