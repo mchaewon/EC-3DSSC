@@ -93,7 +93,7 @@ dataset/semantickitti/
 ## Download checkpoints
 
 | Model | Link |
-|---|---|---|
+|---|---|
 | ResNet-50 | [download](https://drive.google.com/file/d/1umdUb7Z8tuBRDfbxj9L4sqAhgowY8I22/view?usp=sharing) |
 | ECSSC | [download](https://drive.google.com/file/d/11OLyI5anxv_N-100y6zTyEpeV_nNn8Yi/view?usp=sharing) |
 
