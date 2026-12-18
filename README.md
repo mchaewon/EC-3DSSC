@@ -1,4 +1,4 @@
-# EC-3DSSC: Event-Camera assisted Camera-based 3D Semantic Scene Completion
+# ECSSC : Explicitly Supervised Event-Camera Fusion for 3D Semantic Scene Completion
 
 This repository contains the code of **ECSSC**, a camera-based semantic scene completion model that adds an event-camera branch to [VoxFormer](https://github.com/NVlabs/VoxFormer). It also contains the evaluation and analysis tools used in the paper: boundary-region metrics, test-time motion-blur robustness, event ablations, fusion-strategy comparison, the event-activity analysis, and qualitative visualization.
 
@@ -89,6 +89,13 @@ dataset/semantickitti/
    ```
    The training configs read `moving_masks/` (v1). v2 dilates the sparse masks and intersects them with the event density.
 4. **ImageNet ResNet-50.** Download the weights to `ckpts/resnet50-19c8e357.pth`.
+
+## Download checkpoints
+
+| Model | Link |
+|---|---|---|
+| ResNet-50 | [download](https://drive.google.com/file/d/1umdUb7Z8tuBRDfbxj9L4sqAhgowY8I22/view?usp=sharing) |
+| ECSSC | [download](https://drive.google.com/file/d/11OLyI5anxv_N-100y6zTyEpeV_nNn8Yi/view?usp=sharing) |
 
 ## Training
 
